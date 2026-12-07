@@ -854,26 +854,38 @@ function get_daily() {
 }
 get_daily()
 
-webminer_proxy = "wait";
-closed_by_client = false;
+let wss_bridge = { status: "wait", clients: 0 };
+let http_bridge = { status: "wait", clients: 0 };
 
-function update_ws_proxy() {
-    start_time = new Date();
-    const exampleSocket = new WebSocket(
-      "wss://magi.duinocoin.com:8443/", "wss"
-    );
-    exampleSocket.onmessage = (event) => {
-      if(event.data.includes(".")) {
-        webminer_ping = new Date() - start_time;
-        closed_by_client = true;
-        exampleSocket.close();
-        webminer_proxy = "ok";
-      }
-    };
-    exampleSocket.addEventListener("close", (event) => {
-        if (!closed_by_client) webminer_proxy = "down";
-        closed_by_client = false;
-    });
+function update_bridges() {
+    fetch("https://server.duinocoin.com/public-status", { cache: "no-store" })
+        .then(response => {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.json();
+        })
+        .then(data => {
+            if (data.wss_bridge && data.wss_bridge.ok) {
+                wss_bridge = {
+                    status: "ok",
+                    clients: data.wss_bridge.active_sessions ?? 0,
+                };
+            } else {
+                wss_bridge = { status: "down", clients: 0 };
+            }
+            if (data.http_bridge && data.http_bridge.ok) {
+                http_bridge = {
+                    status: "ok",
+                    clients: data.http_bridge.active_miners ?? 0,
+                };
+            } else {
+                http_bridge = { status: "down", clients: 0 };
+            }
+        })
+        .catch(error => {
+            console.log("Bridge status fetch failed:", error);
+            wss_bridge.status = "down";
+            http_bridge.status = "down";
+        });
 }
 
 function update_stats() {
@@ -1641,24 +1653,24 @@ function update_pools() {
                                     </div>
                                 </div>`;
 
-                if (webminer_proxy == "ok") {
+                if (wss_bridge.status == "ok") {
                     common_html += `
                                 <div class="content m-3" style="min-width:200px">
                                     <p class="heading title mb-1 is-size-6">
                                         <i class="fa fa-angle-double-right"></i>
-                                        Web miner proxy
+                                        WSS Bridge
                                     </p>
                                     <div class="content">
                                         Operational <i class="fa fa-check-circle has-text-success"></i><br>
-                                        Response time: <b>${webminer_ping}ms</b>
+                                        Clients: <strong>${wss_bridge.clients}</strong>
                                     </div>
                                 </div>`
-                } else if (webminer_proxy == "wait") {
+                } else if (wss_bridge.status == "wait") {
                     common_html += `
                                 <div class="content m-3" style="min-width:200px">
                                     <p class="heading title mb-1 is-size-6">
                                         <i class="fa fa-angle-double-right"></i>
-                                        Web miner proxy
+                                        WSS Bridge
                                     </p>
                                     <div class="content">
                                         Connecting...
@@ -1669,7 +1681,43 @@ function update_pools() {
                                 <div class="content m-3" style="min-width:200px">
                                     <p class="heading title mb-1 is-size-6">
                                         <i class="fa fa-angle-double-right"></i>
-                                        Web miner proxy
+                                        WSS Bridge
+                                    </p>
+                                    <div class="content has-text-weight-bold">
+                                        Possible problems <i class="fa fa-times-circle has-text-danger"></i><br>
+                                    </div>
+                                </div>`
+                }
+
+                if (http_bridge.status == "ok") {
+                    common_html += `
+                                <div class="content m-3" style="min-width:200px">
+                                    <p class="heading title mb-1 is-size-6">
+                                        <i class="fa fa-angle-double-right"></i>
+                                        HTTP Bridge
+                                    </p>
+                                    <div class="content">
+                                        Operational <i class="fa fa-check-circle has-text-success"></i><br>
+                                        Clients: <strong>${http_bridge.clients}</strong>
+                                    </div>
+                                </div>`
+                } else if (http_bridge.status == "wait") {
+                    common_html += `
+                                <div class="content m-3" style="min-width:200px">
+                                    <p class="heading title mb-1 is-size-6">
+                                        <i class="fa fa-angle-double-right"></i>
+                                        HTTP Bridge
+                                    </p>
+                                    <div class="content">
+                                        Connecting...
+                                    </div>
+                                </div>`
+                } else {
+                    common_html += `
+                                <div class="content m-3" style="min-width:200px">
+                                    <p class="heading title mb-1 is-size-6">
+                                        <i class="fa fa-angle-double-right"></i>
+                                        HTTP Bridge
                                     </p>
                                     <div class="content has-text-weight-bold">
                                         Possible problems <i class="fa fa-times-circle has-text-danger"></i><br>
@@ -1714,36 +1762,11 @@ function update_pools() {
                         region = "Common";
                     }
 
-                    if (mini_miner_http_status) {
-                        mini_miner_http_status_icon = `<i class="has-text-success fa fa-check-circle"></i>`
-                    } else {
-                        mini_miner_http_status_icon = `<i class="has-text-danger fa fa-times-circle"></i>`
-                    }
-
                     if (parseInt(data[node]["lastsync"]) < 3600) {
                         if (data[node]["name"] == "Mini miner proxy") {
-                            node_column = (`
-                                <div class="content p-3" style="min-width:200px">
-                                    <p class="heading title mb-1 is-size-6">
-                                        <i class="fa ${data[node]["icon"]}"></i>
-                                        <span>Mini Miner proxies</span>
-                                    </p>
-                                    <div class="content">
-                                        <a href="https://server.duinocoin.com/miniminer.html" target="_blank">
-                                            HTTPS
-                                        </a>
-                                        <i class="${synccolor} fa ${syncicon}"></i>
-                                        &nbsp;
-                                        <a href="http://2.56.244.72/miniminer.html" target="_blank">
-                                            HTTP
-                                        </a>
-                                        ${mini_miner_http_status_icon}
-                                        <br>
-                                        Clients: <strong>${data[node]["connections"]}</strong>
-                                    </div>
-                                </div>`);
-                        } else {
-                            node_column = (`
+                            continue;
+                        }
+                        node_column = (`
                                 <div class="content p-3" style="min-width:200px">
                                     <p class="heading title mb-1 is-size-6">
                                         <i class="fa ${data[node]["icon"]}"></i>
@@ -1754,11 +1777,10 @@ function update_pools() {
                                         <i class="${synccolor} fa ${syncicon}"></i>
                                         <br>
                                         CPU: <strong style="color:${cpucolor}">${data[node]["cpu"]}%</strong> RAM: <strong style="color:${ramcolor}">${data[node]["ram"]}%</strong><br>
-                                        Clients: <strong>${data[node]["connections"]}</strong><br>
+                                        ${data[node]["name"] !== "Masternodes" ? `Clients: <strong>${data[node]["connections"]}</strong><br>` : ""}
                                         ${node_type}
                                     </div>
                                 </div>`);
-                        }
 
                         if (data[node]["region"] == "EU") eu_html += node_column;
                         else if (data[node]["region"] == "AU") au_html += node_column;
@@ -1885,28 +1907,11 @@ function update_pools() {
         })
 }
 
-let mini_miner_http_status = false;
-
-function update_http_proxy() {
-    $.get("https://api.allorigins.win/raw?url=http://2.56.244.72/miniminer.html?v=" + new Date(), )
-      .done(function(data) {
-        mini_miner_http_status = true;
-      })
-      .fail(function(jqxhr, textStatus, error ) {
-        var err = textStatus + ", " + error;
-        mini_miner_http_status = false;
-        console.log( "Mini miner is down: " + err );
-    });
-}
-
 update_stats();
 window.setInterval(update_stats, 5000);
 
-update_ws_proxy();
-window.setInterval(update_ws_proxy, 10000);
-
-update_http_proxy();
-window.setInterval(update_http_proxy, 5000);
+update_bridges();
+window.setInterval(update_bridges, 10000);
 
 last_explorer_hashes();
 window.setInterval(last_explorer_hashes, 5000);
