@@ -1160,50 +1160,77 @@ function update_stats() {
 }
 
 
+let tx_hashes_in_flight = false;
+let block_hashes_in_flight = false;
+
 function last_explorer_hashes() {
-    fetch("https://server.duinocoin.com/transactions.json")
-        .catch(function(error) {})
-        .then(response => response.json())
-        .then(data => {
-
-            hashes = []
-            for (hash in data) {
-                hashes.push(data[hash])
-            }
-
-            transaction_hashes_html = "";
-            for (hash in hashes.reverse()) {
-                if (hash >= 5) break
-                this_hash = hashes[hash].Hash;
-                if (this_hash.length == 40) {
-                    transaction_hashes_html += `<a class='transaction2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
-                } else {
-                    transaction_hashes_html += `<a class='transaction1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+    if (!tx_hashes_in_flight) {
+        tx_hashes_in_flight = true;
+        fetch_with_timeout("https://server.duinocoin.com/transactions.json", { cache: "no-store" })
+            .then(response => {
+                if (!response.ok) throw new Error("HTTP " + response.status);
+                return response.json();
+            })
+            .then(data => {
+                const hashes = [];
+                for (const key in data) {
+                    hashes.push(data[key]);
                 }
-            }
-            $("#transactionstext3").html(transaction_hashes_html);
-        })
-    fetch("https://server.duinocoin.com/foundBlocks.json")
-        .catch(function(error) {})
-        .then(response => response.json())
-        .then(data => {
-            let last = [];
-            for (hash in data) {
-                last.push(hash);
-            }
 
-            block_hashes_html = "";
-            for (hash in last.reverse()) {
-                if (hash >= 5) break
-                this_hash = last[hash];
-                if (this_hash.length == 40) {
-                    block_hashes_html += `<a class='block2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
-                } else {
-                    block_hashes_html += `<a class='block1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                let transaction_hashes_html = "";
+                const reversed = hashes.reverse();
+                for (let i = 0; i < reversed.length && i < 5; i++) {
+                    const this_hash = reversed[i] && reversed[i].Hash;
+                    if (!this_hash) continue;
+                    if (this_hash.length == 40) {
+                        transaction_hashes_html += `<a class='transaction2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    } else {
+                        transaction_hashes_html += `<a class='transaction1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    }
                 }
-            }
-            $("#transactionstext4").html(block_hashes_html);
-        })
+                $("#transactionstext3").html(transaction_hashes_html);
+            })
+            .catch(error => {
+                console.log("Transactions fetch failed:", error);
+            })
+            .finally(() => {
+                tx_hashes_in_flight = false;
+            });
+    }
+
+    if (!block_hashes_in_flight) {
+        block_hashes_in_flight = true;
+        fetch_with_timeout("https://server.duinocoin.com/foundBlocks.json", { cache: "no-store" })
+            .then(response => {
+                if (!response.ok) throw new Error("HTTP " + response.status);
+                return response.json();
+            })
+            .then(data => {
+                const last = [];
+                for (const hash in data) {
+                    last.push(hash);
+                }
+
+                let block_hashes_html = "";
+                const reversed = last.reverse();
+                for (let i = 0; i < reversed.length && i < 5; i++) {
+                    const this_hash = reversed[i];
+                    if (!this_hash) continue;
+                    if (this_hash.length == 40) {
+                        block_hashes_html += `<a class='block2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    } else {
+                        block_hashes_html += `<a class='block1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    }
+                }
+                $("#transactionstext4").html(block_hashes_html);
+            })
+            .catch(error => {
+                console.log("Found blocks fetch failed:", error);
+            })
+            .finally(() => {
+                block_hashes_in_flight = false;
+            });
+    }
 }
 
 function get_prefix(symbol, value) {
