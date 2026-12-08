@@ -1652,25 +1652,30 @@ function getColor(value) {
     return ["hsl(", hue, ", 100%, 25%)"].join("");
 }
 
+let pools_in_flight = false;
+
 function update_pools() {
-    start_time = new Date();
-    fetch("https://server.duinocoin.com/all_pools?v=" +new Date())
-        .catch(function(error) {
-            console.log(error);
+    if (pools_in_flight) return;
+    pools_in_flight = true;
+
+    const start_time = new Date();
+    fetch_with_timeout("https://server.duinocoin.com/all_pools?v=" + Date.now(), { cache: "no-store" })
+        .then(response => {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.json();
         })
-        .then(response => response.json())
         .then(data => {
-            end_time = new Date();
+            const end_time = new Date();
             if (data.success === true) {
                 data = data.result;
 
-                node_html = "";
-                eu_html = "";
-                au_html = "";
-                as_html = "";
-                sa_html = "";
-                na_html = "";
-                common_html = `<div class="content m-3" style="min-width:200px">
+                let node_html = "";
+                let eu_html = "";
+                let au_html = "";
+                let as_html = "";
+                let sa_html = "";
+                let na_html = "";
+                let common_html = `<div class="content m-3" style="min-width:200px">
                                     <p class="heading title mb-1 is-size-6">
                                         <i class="fa fa-link"></i>
                                         Websites
@@ -1844,7 +1849,7 @@ function update_pools() {
 
                 update_element("pools", node_html);
             } else {
-                common_html = `<div class="column">
+                const common_html = `<div class="column">
                                     <div class="panel">
                                         <p class="panel-heading heading">Common services</p>
                                         <div class="content m-3">
@@ -1878,6 +1883,12 @@ function update_pools() {
                 update_element("pools", common_html);
             }
         })
+        .catch(error => {
+            console.log("Pools fetch failed:", error);
+        })
+        .finally(() => {
+            pools_in_flight = false;
+        });
 }
 
 update_stats();
