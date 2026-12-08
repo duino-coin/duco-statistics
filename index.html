@@ -854,15 +854,51 @@ function get_daily() {
 }
 get_daily()
 
+function fetch_with_timeout(url, options = {}, timeout_ms = 8000) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeout_ms);
+    return fetch(url, { ...options, signal: controller.signal })
+        .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .finally(() => window.clearTimeout(timer));
+}
+
 let wss_bridge = { status: "wait", clients: 0 };
 let http_bridge = { status: "wait", clients: 0 };
+let bridges_in_flight = false;
+
+function render_bridge_card(title, bridge) {
+    let body_html;
+    if (bridge.status === "ok") {
+        body_html = `
+                                    <div class="content">
+                                        Operational <i class="fa fa-check-circle has-text-success"></i><br>
+                                        Clients: <strong>${bridge.clients}</strong>
+                                    </div>`;
+    } else if (bridge.status === "wait") {
+        body_html = `
+                                    <div class="content">
+                                        Connecting...
+                                    </div>`;
+    } else {
+        body_html = `
+                                    <div class="content has-text-weight-bold">
+                                        Possible problems <i class="fa fa-times-circle has-text-danger"></i><br>
+                                    </div>`;
+    }
+    return `
+                                <div class="content m-3" style="min-width:200px">
+                                    <p class="heading title mb-1 is-size-6">
+                                        <i class="fa fa-angle-double-right"></i>
+                                        ${title}
+                                    </p>${body_html}
+                                </div>`;
+}
 
 function update_bridges() {
-    fetch("https://server.duinocoin.com/public-status", { cache: "no-store" })
-        .then(response => {
-            if (!response.ok) throw new Error("HTTP " + response.status);
-            return response.json();
-        })
+    if (bridges_in_flight) return;
+    bridges_in_flight = true;
+
+    fetch_with_timeout("https://server.duinocoin.com/public-status", { cache: "no-store" })
         .then(data => {
             if (data.wss_bridge && data.wss_bridge.ok) {
                 wss_bridge = {
@@ -883,17 +919,21 @@ function update_bridges() {
         })
         .catch(error => {
             console.log("Bridge status fetch failed:", error);
-            wss_bridge.status = "down";
-            http_bridge.status = "down";
+            wss_bridge = { status: "down", clients: 0 };
+            http_bridge = { status: "down", clients: 0 };
+        })
+        .finally(() => {
+            bridges_in_flight = false;
         });
 }
 
+let stats_in_flight = false;
+
 function update_stats() {
-    fetch("https://server.duinocoin.com/api.json")
-        .catch(function(error) {
-            console.log(error);
-        })
-        .then(response => response.json())
+    if (stats_in_flight) return;
+    stats_in_flight = true;
+
+    fetch_with_timeout("https://server.duinocoin.com/api.json", { cache: "no-store" })
         .then(data => {
             duco_price = data["Duco price"];
 
@@ -1102,55 +1142,80 @@ function update_stats() {
                 userchart.update(1);
  
             }
-            $("#totaldevices").text(mnrdata.reduce((a, b) => a + b))
+            $("#totaldevices").text(mnrdata.reduce((a, b) => a + b, 0))
         })
+        .catch(error => {
+            console.log("Stats fetch failed:", error);
+        })
+        .finally(() => {
+            stats_in_flight = false;
+        });
 }
 
 
+let tx_hashes_in_flight = false;
+let block_hashes_in_flight = false;
+
 function last_explorer_hashes() {
-    fetch("https://server.duinocoin.com/transactions.json")
-        .catch(function(error) {})
-        .then(response => response.json())
-        .then(data => {
-
-            hashes = []
-            for (hash in data) {
-                hashes.push(data[hash])
-            }
-
-            transaction_hashes_html = "";
-            for (hash in hashes.reverse()) {
-                if (hash >= 5) break
-                this_hash = hashes[hash].Hash;
-                if (this_hash.length == 40) {
-                    transaction_hashes_html += `<a class='transaction2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
-                } else {
-                    transaction_hashes_html += `<a class='transaction1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+    if (!tx_hashes_in_flight) {
+        tx_hashes_in_flight = true;
+        fetch_with_timeout("https://server.duinocoin.com/transactions.json", { cache: "no-store" })
+            .then(data => {
+                const hashes = [];
+                for (const key in data) {
+                    hashes.push(data[key]);
                 }
-            }
-            $("#transactionstext3").html(transaction_hashes_html);
-        })
-    fetch("https://server.duinocoin.com/foundBlocks.json")
-        .catch(function(error) {})
-        .then(response => response.json())
-        .then(data => {
-            let last = [];
-            for (hash in data) {
-                last.push(hash);
-            }
 
-            block_hashes_html = "";
-            for (hash in last.reverse()) {
-                if (hash >= 5) break
-                this_hash = last[hash];
-                if (this_hash.length == 40) {
-                    block_hashes_html += `<a class='block2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
-                } else {
-                    block_hashes_html += `<a class='block1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                let transaction_hashes_html = "";
+                const reversed = hashes.reverse();
+                for (let i = 0; i < reversed.length && i < 5; i++) {
+                    const this_hash = reversed[i] && reversed[i].Hash;
+                    if (!this_hash) continue;
+                    if (this_hash.length == 40) {
+                        transaction_hashes_html += `<a class='transaction2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    } else {
+                        transaction_hashes_html += `<a class='transaction1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    }
                 }
-            }
-            $("#transactionstext4").html(block_hashes_html);
-        })
+                $("#transactionstext3").html(transaction_hashes_html);
+            })
+            .catch(error => {
+                console.log("Transactions fetch failed:", error);
+            })
+            .finally(() => {
+                tx_hashes_in_flight = false;
+            });
+    }
+
+    if (!block_hashes_in_flight) {
+        block_hashes_in_flight = true;
+        fetch_with_timeout("https://server.duinocoin.com/foundBlocks.json", { cache: "no-store" })
+            .then(data => {
+                const last = [];
+                for (const hash in data) {
+                    last.push(hash);
+                }
+
+                let block_hashes_html = "";
+                const reversed = last.reverse();
+                for (let i = 0; i < reversed.length && i < 5; i++) {
+                    const this_hash = reversed[i];
+                    if (!this_hash) continue;
+                    if (this_hash.length == 40) {
+                        block_hashes_html += `<a class='block2 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    } else {
+                        block_hashes_html += `<a class='block1 monospace' onclick="link_search('${this_hash}')">` + this_hash.substring(0, 40) + "</a><br>";
+                    }
+                }
+                $("#transactionstext4").html(block_hashes_html);
+            })
+            .catch(error => {
+                console.log("Found blocks fetch failed:", error);
+            })
+            .finally(() => {
+                block_hashes_in_flight = false;
+            });
+    }
 }
 
 function get_prefix(symbol, value) {
@@ -1610,25 +1675,26 @@ function getColor(value) {
     return ["hsl(", hue, ", 100%, 25%)"].join("");
 }
 
+let pools_in_flight = false;
+
 function update_pools() {
-    start_time = new Date();
-    fetch("https://server.duinocoin.com/all_pools?v=" +new Date())
-        .catch(function(error) {
-            console.log(error);
-        })
-        .then(response => response.json())
+    if (pools_in_flight) return;
+    pools_in_flight = true;
+
+    const start_time = new Date();
+    fetch_with_timeout("https://server.duinocoin.com/all_pools?v=" + Date.now(), { cache: "no-store" })
         .then(data => {
-            end_time = new Date();
+            const end_time = new Date();
             if (data.success === true) {
                 data = data.result;
 
-                node_html = "";
-                eu_html = "";
-                au_html = "";
-                as_html = "";
-                sa_html = "";
-                na_html = "";
-                common_html = `<div class="content m-3" style="min-width:200px">
+                let node_html = "";
+                let eu_html = "";
+                let au_html = "";
+                let as_html = "";
+                let sa_html = "";
+                let na_html = "";
+                let common_html = `<div class="content m-3" style="min-width:200px">
                                     <p class="heading title mb-1 is-size-6">
                                         <i class="fa fa-link"></i>
                                         Websites
@@ -1653,77 +1719,8 @@ function update_pools() {
                                     </div>
                                 </div>`;
 
-                if (wss_bridge.status == "ok") {
-                    common_html += `
-                                <div class="content m-3" style="min-width:200px">
-                                    <p class="heading title mb-1 is-size-6">
-                                        <i class="fa fa-angle-double-right"></i>
-                                        WSS Bridge
-                                    </p>
-                                    <div class="content">
-                                        Operational <i class="fa fa-check-circle has-text-success"></i><br>
-                                        Clients: <strong>${wss_bridge.clients}</strong>
-                                    </div>
-                                </div>`
-                } else if (wss_bridge.status == "wait") {
-                    common_html += `
-                                <div class="content m-3" style="min-width:200px">
-                                    <p class="heading title mb-1 is-size-6">
-                                        <i class="fa fa-angle-double-right"></i>
-                                        WSS Bridge
-                                    </p>
-                                    <div class="content">
-                                        Connecting...
-                                    </div>
-                                </div>`
-                } else {
-                    common_html += `
-                                <div class="content m-3" style="min-width:200px">
-                                    <p class="heading title mb-1 is-size-6">
-                                        <i class="fa fa-angle-double-right"></i>
-                                        WSS Bridge
-                                    </p>
-                                    <div class="content has-text-weight-bold">
-                                        Possible problems <i class="fa fa-times-circle has-text-danger"></i><br>
-                                    </div>
-                                </div>`
-                }
-
-                if (http_bridge.status == "ok") {
-                    common_html += `
-                                <div class="content m-3" style="min-width:200px">
-                                    <p class="heading title mb-1 is-size-6">
-                                        <i class="fa fa-angle-double-right"></i>
-                                        HTTP Bridge
-                                    </p>
-                                    <div class="content">
-                                        Operational <i class="fa fa-check-circle has-text-success"></i><br>
-                                        Clients: <strong>${http_bridge.clients}</strong>
-                                    </div>
-                                </div>`
-                } else if (http_bridge.status == "wait") {
-                    common_html += `
-                                <div class="content m-3" style="min-width:200px">
-                                    <p class="heading title mb-1 is-size-6">
-                                        <i class="fa fa-angle-double-right"></i>
-                                        HTTP Bridge
-                                    </p>
-                                    <div class="content">
-                                        Connecting...
-                                    </div>
-                                </div>`
-                } else {
-                    common_html += `
-                                <div class="content m-3" style="min-width:200px">
-                                    <p class="heading title mb-1 is-size-6">
-                                        <i class="fa fa-angle-double-right"></i>
-                                        HTTP Bridge
-                                    </p>
-                                    <div class="content has-text-weight-bold">
-                                        Possible problems <i class="fa fa-times-circle has-text-danger"></i><br>
-                                    </div>
-                                </div>`
-                }
+                common_html += render_bridge_card("WSS Bridge", wss_bridge);
+                common_html += render_bridge_card("HTTP Bridge", http_bridge);
 
                 data = {
                     "master": master_server,
@@ -1871,7 +1868,7 @@ function update_pools() {
 
                 update_element("pools", node_html);
             } else {
-                common_html = `<div class="column">
+                const common_html = `<div class="column">
                                     <div class="panel">
                                         <p class="panel-heading heading">Common services</p>
                                         <div class="content m-3">
@@ -1905,6 +1902,12 @@ function update_pools() {
                 update_element("pools", common_html);
             }
         })
+        .catch(error => {
+            console.log("Pools fetch failed:", error);
+        })
+        .finally(() => {
+            pools_in_flight = false;
+        });
 }
 
 update_stats();
