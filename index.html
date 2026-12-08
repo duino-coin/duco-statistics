@@ -858,6 +858,7 @@ function fetch_with_timeout(url, options = {}, timeout_ms = 8000) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeout_ms);
     return fetch(url, { ...options, signal: controller.signal })
+        .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
         .finally(() => window.clearTimeout(timer));
 }
 
@@ -898,10 +899,6 @@ function update_bridges() {
     bridges_in_flight = true;
 
     fetch_with_timeout("https://server.duinocoin.com/public-status", { cache: "no-store" })
-        .then(response => {
-            if (!response.ok) throw new Error("HTTP " + response.status);
-            return response.json();
-        })
         .then(data => {
             if (data.wss_bridge && data.wss_bridge.ok) {
                 wss_bridge = {
@@ -937,10 +934,6 @@ function update_stats() {
     stats_in_flight = true;
 
     fetch_with_timeout("https://server.duinocoin.com/api.json", { cache: "no-store" })
-        .then(response => {
-            if (!response.ok) throw new Error("HTTP " + response.status);
-            return response.json();
-        })
         .then(data => {
             duco_price = data["Duco price"];
 
@@ -1167,10 +1160,6 @@ function last_explorer_hashes() {
     if (!tx_hashes_in_flight) {
         tx_hashes_in_flight = true;
         fetch_with_timeout("https://server.duinocoin.com/transactions.json", { cache: "no-store" })
-            .then(response => {
-                if (!response.ok) throw new Error("HTTP " + response.status);
-                return response.json();
-            })
             .then(data => {
                 const hashes = [];
                 for (const key in data) {
@@ -1201,10 +1190,6 @@ function last_explorer_hashes() {
     if (!block_hashes_in_flight) {
         block_hashes_in_flight = true;
         fetch_with_timeout("https://server.duinocoin.com/foundBlocks.json", { cache: "no-store" })
-            .then(response => {
-                if (!response.ok) throw new Error("HTTP " + response.status);
-                return response.json();
-            })
             .then(data => {
                 const last = [];
                 for (const hash in data) {
@@ -1698,10 +1683,6 @@ function update_pools() {
 
     const start_time = new Date();
     fetch_with_timeout("https://server.duinocoin.com/all_pools?v=" + Date.now(), { cache: "no-store" })
-        .then(response => {
-            if (!response.ok) throw new Error("HTTP " + response.status);
-            return response.json();
-        })
         .then(data => {
             const end_time = new Date();
             if (data.success === true) {
