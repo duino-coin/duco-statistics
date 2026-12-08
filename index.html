@@ -930,12 +930,17 @@ function update_bridges() {
         });
 }
 
+let stats_in_flight = false;
+
 function update_stats() {
-    fetch("https://server.duinocoin.com/api.json")
-        .catch(function(error) {
-            console.log(error);
+    if (stats_in_flight) return;
+    stats_in_flight = true;
+
+    fetch_with_timeout("https://server.duinocoin.com/api.json", { cache: "no-store" })
+        .then(response => {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.json();
         })
-        .then(response => response.json())
         .then(data => {
             duco_price = data["Duco price"];
 
@@ -1144,8 +1149,14 @@ function update_stats() {
                 userchart.update(1);
  
             }
-            $("#totaldevices").text(mnrdata.reduce((a, b) => a + b))
+            $("#totaldevices").text(mnrdata.reduce((a, b) => a + b, 0))
         })
+        .catch(error => {
+            console.log("Stats fetch failed:", error);
+        })
+        .finally(() => {
+            stats_in_flight = false;
+        });
 }
 
 
